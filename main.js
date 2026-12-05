@@ -60,6 +60,10 @@ class AIView extends ItemView {
 
 module.exports = class AISidebarPlugin extends Plugin {
   async onload() {
+    const data = await this.loadData();
+    this.sidebarSides = { ...data?.sidebarSides };
+    this.pendingSave = Promise.resolve();
+
     for (const id of Object.keys(SERVICES)) {
       this.registerView(viewType(id), (leaf) => new AIView(leaf, this, id));
       this.addCommand({
@@ -68,26 +72,62 @@ module.exports = class AISidebarPlugin extends Plugin {
         callback: () => this.toggle(id),
       });
     }
+    const { workspace } = this.app;
+    workspace.onLayoutReady(() => {
+      const rememberSidebarSides = () => this.rememberSidebarSides();
+      this.registerEvent(workspace.on("layout-change", rememberSidebarSides));
+      rememberSidebarSides();
+    });
+  }
+
+  sidebarSide(leaf) {
+    const root = leaf?.getRoot();
+    const { leftSplit, rightSplit } = this.app.workspace;
+    if (root === leftSplit) return "left";
+    if (root === rightSplit) return "right";
+    return undefined;
+  }
+
+  rememberSidebarSides() {
+    const { workspace } = this.app;
+    let changed = false;
+    for (const id of Object.keys(SERVICES)) {
+      const side = this.sidebarSide(workspace.getLeavesOfType(viewType(id))[0]);
+      if (side && this.sidebarSides[id] !== side) {
+        this.sidebarSides[id] = side;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.pendingSave = this.pendingSave
+        .then(() => this.saveData({ sidebarSides: { ...this.sidebarSides } }))
+        .catch((error) => console.error("AI Sidebar could not save panel placement", error));
+    }
   }
 
   async toggle(id) {
     const { workspace } = this.app;
-    const right = workspace.rightSplit;
     const type = viewType(id);
     let leaf = workspace.getLeavesOfType(type)[0];
+    const side = this.sidebarSide(leaf);
+    const sidebar = side === "left" ? workspace.leftSplit : workspace.rightSplit;
 
-    // Already visible: dismiss.
-    if (leaf && !right.collapsed && leaf.view.containerEl.isShown()) {
-      right.collapse();
+    if (side && !sidebar.collapsed && leaf.view.containerEl.isShown()) {
+      sidebar.collapse();
       return;
     }
 
-    // Otherwise open (creating the leaf the first time) and focus it.
     if (!leaf) {
-      leaf = workspace.getRightLeaf(false);
+      leaf = this.sidebarSides[id] === "right"
+        ? workspace.getRightLeaf(false)
+        : workspace.getLeftLeaf(false);
+      if (!leaf) return;
       await leaf.setViewState({ type, active: true });
     }
+
     await workspace.revealLeaf(leaf);
+    this.rememberSidebarSides();
     setTimeout(() => leaf.view.webview?.focus(), 50);
   }
 };
