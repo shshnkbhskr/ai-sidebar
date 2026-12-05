@@ -282,13 +282,13 @@ module.exports = class AISidebarPlugin extends Plugin {
       icons[variant] = { url: url.href, priority };
       this.favicons.set(id, icons);
 
-      // Obsidian wraps addIcon markup in a 100×100 viewBox and sizes the
+      // Obsidian wraps addIcon markup in a 100×100 viewBox and normally sizes the
       // outer SVG using the theme's native icon dimensions.
       const markup = ["light", "dark"].map((mode) => {
         const icon = icons[mode] ?? icons.default ?? icons[mode === "dark" ? "light" : "dark"];
         const href = icon.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
         return '<image class="ai-sidebar-favicon ai-sidebar-favicon-' + mode +
-          '" x="8" y="8" width="84" height="84" href="' + href + '"/>';
+          '" x="0" y="0" width="100" height="100" href="' + href + '"/>';
       }).join("");
       // Obsidian skips re-rendering when the icon name has not changed.
       const previousIcon = icons.iconName;

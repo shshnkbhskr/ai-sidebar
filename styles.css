@@ -10,3 +10,7 @@
 .theme-dark .ai-sidebar-favicon-light {
   display: none;
 }
+
+.workspace-tab-header-inner-icon svg.svg-icon:has(> .ai-sidebar-favicon) {
+  --icon-size: calc(var(--icon-m) * 1.25);
+}
