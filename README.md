@@ -8,10 +8,10 @@ Open Claude or ChatGPT in a sidebar in Obsidian Desktop. Each panel starts on th
 2. In Obsidian, open **Settings → Community plugins** and enable **AI Sidebar**.
 3. Run **AI Sidebar: Toggle Claude sidebar** or **AI Sidebar: Toggle ChatGPT sidebar** from the command palette.
 
-To toggle from the keyboard, assign `Alt+3` to Claude and `Alt+4` to ChatGPT in **Settings → Hotkeys**. These are the shortcuts the embedded pages listen for while they have focus. Sign in to each service inside its panel as needed.
+Assign a shortcut to each toggle command under **Settings → Hotkeys**. The same shortcuts work in Obsidian and inside a loaded provider page. Opening a panel keeps your focus in Obsidian. Click the page when you want to type into it. Sign in inside each panel as needed.
 
 ## Add a provider
 
 Open **Settings → AI Sidebar**, enter a name and the provider's HTTPS website URL, and select **Add provider**. For example, use `https://www.perplexity.ai/` for Perplexity or `https://grok.com/` for xAI’s Grok. Use the new **Toggle [provider] sidebar** command to open its panel. Remove a custom provider from the same settings screen.
 
-Tabs use the favicon supplied by the provider’s website when it’s available. Custom providers discover it when their site loads. Favicons render at 112.5% of the medium theme icon size and switch between provider-supplied light and dark variants when available. **Favicon color** in the plugin settings follows the theme by default, with neutral and full-color overrides. You can assign custom commands a shortcut under **Settings → Hotkeys** for use while Obsidian has focus.
+Tabs use the favicon supplied by the provider’s website when it’s available. Custom providers discover it when their site loads. Favicons render at 112.5% of the medium theme icon size and switch between provider-supplied light and dark variants when available. **Favicon color** in the plugin settings follows the theme by default, with neutral and full-color overrides.

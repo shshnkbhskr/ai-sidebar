@@ -1,14 +1,10 @@
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, addIcon, removeIcon } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, addIcon, removeIcon, Platform } = require("obsidian");
 
-// For built-in providers, `code` is the physical key used to dismiss
-// the pane while focus is INSIDE the web page. Set the same combo (Alt + key)
-// in Settings > Hotkeys for when focus is in your notes.
 const SERVICES = {
-  claude:  { name: "Claude",  url: "https://claude.ai/new",  code: "Digit3", favicon: "https://claude.ai/favicon.ico" },
-  chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/",   code: "Digit4", favicon: "https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png" },
+  claude:  { name: "Claude",  url: "https://claude.ai/new",  favicon: "https://claude.ai/favicon.ico" },
+  chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/",   favicon: "https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png" },
 };
 
-const TOGGLE_MSG = "__AI_SIDEBAR_TOGGLE__";
 const viewType = (id) => `ai-sidebar-${id}`;
 
 
@@ -132,23 +128,44 @@ class AIView extends ItemView {
       }).catch(() => {});
     });
 
-    if (!this.service.code) return;
 
-    // A webview is a separate process, so Obsidian never sees keys pressed
-    // inside it. Listen in the page and report back through the console.
-    wv.addEventListener("dom-ready", () => {
+    // Keep the embedded page in sync with Obsidian's shortcuts whenever it
+    // loads or receives focus. An isolated webview cannot use Obsidian's scope.
+    const shortcutChannel = "ai-sidebar:" + crypto.randomUUID() + ":";
+    const syncShortcuts = () => {
+      const hotkeys = this.plugin.providerHotkeys();
       void wv.executeJavaScript(`
-        window.addEventListener("keydown", (e) => {
-          if (e.altKey && e.code === ${JSON.stringify(this.service.code)}) {
-            e.preventDefault();
-            console.log(${JSON.stringify(TOGGLE_MSG)});
-          }
-        }, true);
+        (() => {
+          const channel = ${JSON.stringify(shortcutChannel)};
+          window.__aiSidebarHotkeyController?.abort();
+          const controller = new AbortController();
+          window.__aiSidebarHotkeyController = controller;
+          const hotkeys = ${JSON.stringify(hotkeys)};
+          window.addEventListener("keydown", (event) => {
+            if (event.isComposing) return;
+            const key = event.key.toLowerCase();
+            const digit = /^Digit([0-9])$/.exec(event.code)?.[1];
+            const match = hotkeys.find((binding) =>
+              (binding.key === key || binding.key === digit) &&
+              binding.alt === event.altKey && binding.ctrl === event.ctrlKey &&
+              binding.meta === event.metaKey && binding.shift === event.shiftKey
+            );
+            if (!match) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (!event.repeat) console.log(channel + match.id);
+          }, { capture: true, signal: controller.signal });
+        })();
       `).catch(() => {});
+    };
+    wv.addEventListener("dom-ready", syncShortcuts);
+    wv.addEventListener("focus", syncShortcuts);
+    wv.addEventListener("console-message", ({ message }) => {
+      if (typeof message !== "string" || !message.startsWith(shortcutChannel)) return;
+      const id = message.slice(shortcutChannel.length);
+      if (this.plugin.providers.has(id)) void this.plugin.toggle(id);
     });
-    wv.addEventListener("console-message", (e) => {
-      if (e.message === TOGGLE_MSG) this.plugin.toggle(this.id);
-    });
+
   }
 }
 
@@ -157,6 +174,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     const data = await this.loadData();
     this.sidebarSides = { ...data?.sidebarSides };
     this.pendingSave = Promise.resolve();
+    this.pendingToggle = Promise.resolve();
 
     this.providers = new Map(Object.entries(SERVICES));
     this.favicons = new Map();
@@ -331,7 +349,32 @@ module.exports = class AISidebarPlugin extends Plugin {
     }
   }
 
-  async toggle(id) {
+
+  providerHotkeys() {
+    const { hotkeyManager } = this.app;
+    return [...this.providers.keys()].flatMap((id) => {
+      const command = this.manifest.id + ":toggle-" + id;
+      const bindings = hotkeyManager.getHotkeys(command) ?? hotkeyManager.getDefaultHotkeys(command) ?? [];
+      return bindings.map(({ key, modifiers }) => ({
+        id,
+        key: key.toLowerCase(),
+        alt: modifiers.includes("Alt"),
+        ctrl: modifiers.includes("Ctrl") || (!Platform.isMacOS && modifiers.includes("Mod")),
+        meta: modifiers.includes("Meta") || (Platform.isMacOS && modifiers.includes("Mod")),
+        shift: modifiers.includes("Shift"),
+      }));
+    });
+  }
+
+  toggle(id) {
+    // A second press can arrive while Obsidian is still creating the leaf.
+    // Apply toggles in order so it closes the first leaf instead of opening another.
+    this.pendingToggle = this.pendingToggle.then(() => this.togglePanel(id))
+      .catch((error) => console.error("AI Sidebar could not toggle the panel", error));
+    return this.pendingToggle;
+  }
+
+  async togglePanel(id) {
     if (!this.providers.has(id)) return;
     const { workspace } = this.app;
     const type = viewType(id);
@@ -340,6 +383,9 @@ module.exports = class AISidebarPlugin extends Plugin {
     const sidebar = side && (side === "left" ? workspace.leftSplit : workspace.rightSplit);
 
     if (leaf && sidebar && !sidebar.collapsed && leaf.view.containerEl.isShown()) {
+      if (leaf.view.webview === leaf.view.containerEl.ownerDocument.activeElement) {
+        leaf.view.webview.blur();
+      }
       sidebar.collapse();
       return;
     }
@@ -353,11 +399,10 @@ module.exports = class AISidebarPlugin extends Plugin {
     if (!leaf) {
       leaf = side === "right" ? workspace.getRightLeaf(false) : workspace.getLeftLeaf(false);
       if (!leaf) return;
-      await leaf.setViewState({ type, active: true });
+      await leaf.setViewState({ type });
     }
 
     await workspace.revealLeaf(leaf);
     this.rememberSidebarSides();
-    setTimeout(() => leaf.view.webview?.focus(), 50);
   }
 };
