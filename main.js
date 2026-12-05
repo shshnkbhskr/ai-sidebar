@@ -82,13 +82,33 @@ class ProviderSettings extends PluginSettingTab {
       }));
 
     for (const [id, provider] of this.plugin.providers) {
+      const enabled = this.plugin.isProviderEnabled(id);
+      let openButton;
       const row = providerRow()
         .setName(provider.name)
         .setDesc("Command: AI Sidebar: Toggle " + provider.name + " sidebar")
-        .addButton((button) => button.setButtonText("Open").onClick(() => {
-          this.app.setting.close();
-          void this.plugin.toggle(id, true);
-        }));
+        .addButton((button) => {
+          openButton = button.setButtonText("Open").setDisabled(!enabled).onClick(() => {
+            this.app.setting.close();
+            void this.plugin.toggle(id, true);
+          });
+        })
+        .addToggle((toggle) => toggle
+          .setTooltip("Enable " + provider.name)
+          .setValue(enabled)
+          .onChange(async (value) => {
+            toggle.setDisabled(true);
+            openButton.setDisabled(true);
+            try {
+              await this.plugin.setProviderEnabled(id, value);
+            } catch (error) {
+              toggle.setValue(this.plugin.isProviderEnabled(id));
+              new Notice(error.message);
+            } finally {
+              openButton.setDisabled(!this.plugin.isProviderEnabled(id));
+              toggle.setDisabled(false);
+            }
+          }));
       if (id.startsWith("custom-")) {
         row.addButton((button) => button.setButtonText("Remove").onClick(async () => {
           button.setDisabled(true);
@@ -183,6 +203,7 @@ class AIView extends ItemView {
         })();
       `).catch(() => {});
     };
+    this.syncShortcuts = syncShortcuts;
     wv.addEventListener("dom-ready", syncShortcuts);
     wv.addEventListener("focus", syncShortcuts);
     wv.addEventListener("console-message", ({ message }) => {
@@ -202,6 +223,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     this.pendingToggle = Promise.resolve();
 
     this.providers = new Map(Object.entries(SERVICES));
+    this.disabledProviders = new Set(Array.isArray(data?.disabledProviders) ? data.disabledProviders : []);
     this.favicons = new Map();
     this.iconStyle = ["neutral", "color"].includes(data?.iconStyle) ? data.iconStyle : "auto";
     for (const { id, name, url } of data?.providers ?? []) {
@@ -214,6 +236,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     const { workspace } = this.app;
     this.registerEvent(workspace.on("css-change", () => this.refreshIconStyle()));
     workspace.onLayoutReady(() => {
+      for (const id of this.disabledProviders) workspace.detachLeavesOfType(viewType(id));
       const rememberSidebarSides = () => this.rememberSidebarSides();
       this.registerEvent(workspace.on("layout-change", rememberSidebarSides));
       rememberSidebarSides();
@@ -227,11 +250,42 @@ module.exports = class AISidebarPlugin extends Plugin {
     this.addCommand({
       id: "toggle-" + id,
       name: "Toggle " + provider.name + " sidebar",
-      callback: () => this.toggle(id),
+      checkCallback: (checking) => {
+        if (!this.isProviderEnabled(id)) return false;
+        if (!checking) void this.toggle(id);
+        return true;
+      },
     });
     if (provider.favicon) this.loadFavicon(id, provider.favicon, "default", 2);
     if (httpsUrl(provider.url)?.hostname.replace(/^www\./, "") === "perplexity.ai") {
       this.loadFavicon(id, PERPLEXITY_FAVICON, "default", 3);
+    }
+  }
+
+  isProviderEnabled(id) {
+    return this.providers.has(id) && !this.disabledProviders.has(id);
+  }
+
+  async setProviderEnabled(id, enabled) {
+    if (!this.providers.has(id) || this.isProviderEnabled(id) === enabled) return;
+
+    if (enabled) this.disabledProviders.delete(id);
+    else this.disabledProviders.add(id);
+    try {
+      await this.saveSettings();
+    } catch (error) {
+      if (enabled) this.disabledProviders.add(id);
+      else this.disabledProviders.delete(id);
+      throw error;
+    }
+
+    await this.pendingToggle;
+    const { workspace } = this.app;
+    if (!this.isProviderEnabled(id)) workspace.detachLeavesOfType(viewType(id));
+    for (const providerId of this.providers.keys()) {
+      for (const leaf of workspace.getLeavesOfType(viewType(providerId))) {
+        leaf.view.syncShortcuts?.();
+      }
     }
   }
 
@@ -260,6 +314,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     if (!id.startsWith("custom-") || !provider) return;
 
     const side = this.sidebarSides[id];
+    const wasDisabled = this.disabledProviders.delete(id);
     this.providers.delete(id);
     delete this.sidebarSides[id];
     try {
@@ -267,6 +322,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     } catch (error) {
       this.providers.set(id, provider);
       if (side) this.sidebarSides[id] = side;
+      if (wasDisabled) this.disabledProviders.add(id);
       throw error;
     }
 
@@ -281,6 +337,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     const write = this.pendingSave.catch(() => {}).then(() => this.saveData({
       sidebarSides: { ...this.sidebarSides },
       iconStyle: this.iconStyle,
+      disabledProviders: [...this.disabledProviders],
       providers: [...this.providers]
         .filter(([id]) => id.startsWith("custom-"))
         .map(([id, { name, url }]) => ({ id, name, url })),
@@ -392,7 +449,7 @@ module.exports = class AISidebarPlugin extends Plugin {
 
   providerHotkeys() {
     const { hotkeyManager } = this.app;
-    return [...this.providers.keys()].flatMap((id) => {
+    return [...this.providers.keys()].filter((id) => this.isProviderEnabled(id)).flatMap((id) => {
       const command = this.manifest.id + ":toggle-" + id;
       const bindings = hotkeyManager.getHotkeys(command) ?? hotkeyManager.getDefaultHotkeys(command) ?? [];
       return bindings.map(({ key, modifiers }) => ({
@@ -415,7 +472,7 @@ module.exports = class AISidebarPlugin extends Plugin {
   }
 
   async togglePanel(id, openOnly) {
-    if (!this.providers.has(id)) return;
+    if (!this.isProviderEnabled(id)) return;
     const { workspace } = this.app;
     const type = viewType(id);
     let leaf = workspace.getLeavesOfType(type)[0];
