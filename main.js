@@ -2,7 +2,7 @@ const { Plugin, ItemView, PluginSettingTab, Setting, SettingGroup, ExtraButtonCo
 
 const SERVICES = {
   claude:  { name: "Claude",  url: "https://claude.ai/new",  favicon: "https://claude.ai/favicon.ico" },
-  chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/",   favicon: "https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-48x48.7d42b2e65f.png" },
+  chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/",   favicon: "https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg" },
 };
 
 const viewType = (id) => `ai-sidebar-${id}`;
