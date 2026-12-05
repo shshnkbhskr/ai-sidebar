@@ -10,3 +10,40 @@
 .workspace-tab-header-inner-icon svg.svg-icon:has(> .ai-sidebar-favicon) {
   --icon-size: calc(var(--icon-m) * 1.125);
 }
+
+.ai-sidebar-provider-setting .checkbox-container {
+  margin-inline-start: var(--size-4-2);
+}
+
+.ai-sidebar-provider-setting button[hidden],
+.ai-sidebar-provider-draft .setting-item-info,
+.ai-sidebar-provider-error:empty {
+  display: none;
+}
+
+.ai-sidebar-provider-draft .setting-item-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-sidebar-provider-draft form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+  width: 100%;
+}
+
+.ai-sidebar-provider-draft input {
+  min-width: 8em;
+  flex: 1;
+}
+
+.ai-sidebar-provider-draft input[type="url"] {
+  flex-grow: 2;
+}
+
+.ai-sidebar-provider-error {
+  flex-basis: 100%;
+  color: var(--text-error);
+}

@@ -1,4 +1,4 @@
-const { Plugin, ItemView, PluginSettingTab, Setting, SettingGroup, Notice, addIcon, removeIcon, Platform } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, SettingGroup, ExtraButtonComponent, Notice, addIcon, removeIcon, Platform } = require("obsidian");
 
 const SERVICES = {
   claude:  { name: "Claude",  url: "https://claude.ai/new",  favicon: "https://claude.ai/favicon.ico" },
@@ -25,22 +25,48 @@ class ProviderSettings extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    const section = (heading) => {
+    const section = (heading, addAction) => {
+      let headerControls;
+      let addRow;
       if (SettingGroup) {
         const group = new SettingGroup(containerEl).setHeading(heading);
-        return () => {
+        headerControls = containerEl.lastElementChild.querySelector(
+          ".setting-item-heading .setting-item-control"
+        );
+        addRow = () => {
           let row;
           group.addSetting((setting) => { row = setting; });
           return row;
         };
+      } else {
+        headerControls = new Setting(containerEl).setName(heading).setHeading().controlEl;
+        addRow = () => new Setting(containerEl);
       }
 
-      new Setting(containerEl).setName(heading).setHeading();
-      return () => new Setting(containerEl);
+      if (addAction && headerControls) {
+        const button = new ExtraButtonComponent(headerControls)
+          .setIcon("plus")
+          .setTooltip("Add provider");
+        button.extraSettingsEl.setAttribute("aria-label", "Add provider");
+        button.extraSettingsEl.setAttribute("aria-expanded", "false");
+        button.onClick(() => addAction(button.extraSettingsEl));
+      }
+      return addRow;
     };
     const appearanceRow = section("Appearance");
-    const providerRow = section("Providers");
-    const addProviderRow = section("Add provider");
+    let draft;
+    const providerRow = section("Providers", (trigger) => {
+      if (!draft) {
+        draft = this.addProviderDraft(providerRow(), () => {
+          draft.row.remove();
+          draft = undefined;
+          trigger.setAttribute("aria-expanded", "false");
+          trigger.focus();
+        });
+        trigger.setAttribute("aria-expanded", "true");
+      }
+      draft.input.focus();
+    });
 
     appearanceRow()
       .setName("Favicon color")
@@ -60,55 +86,21 @@ class ProviderSettings extends PluginSettingTab {
           }
         }));
 
-    let name = "";
-    let url = "";
-
-    addProviderRow()
-      .setName("Provider name")
-      .addText((input) => input.setPlaceholder("Perplexity").onChange((value) => { name = value; }));
-    addProviderRow()
-      .setName("Website URL")
-      .addText((input) => input.setPlaceholder("https://www.perplexity.ai/").onChange((value) => { url = value; }))
-      .addButton((button) => button.setButtonText("Add provider").setCta().onClick(async () => {
-        button.setDisabled(true);
-        try {
-          await this.plugin.addProvider(name, url);
-          this.display();
-          new Notice("Provider added. Select Open to show its sidebar.");
-        } catch (error) {
-          new Notice(error.message);
-          button.setDisabled(false);
-        }
-      }));
-
     for (const [id, provider] of this.plugin.providers) {
       const enabled = this.plugin.isProviderEnabled(id);
       let openButton;
       const row = providerRow()
+        .setClass("ai-sidebar-provider-setting")
         .setName(provider.name)
         .setDesc("Command: AI Sidebar: Toggle " + provider.name + " sidebar")
         .addButton((button) => {
-          openButton = button.setButtonText("Open").setDisabled(!enabled).onClick(() => {
+          openButton = button.setButtonText("Open").onClick(() => {
             this.app.setting.close();
             void this.plugin.toggle(id, true);
           });
-        })
-        .addToggle((toggle) => toggle
-          .setTooltip("Enable " + provider.name)
-          .setValue(enabled)
-          .onChange(async (value) => {
-            toggle.setDisabled(true);
-            openButton.setDisabled(true);
-            try {
-              await this.plugin.setProviderEnabled(id, value);
-            } catch (error) {
-              toggle.setValue(this.plugin.isProviderEnabled(id));
-              new Notice(error.message);
-            } finally {
-              openButton.setDisabled(!this.plugin.isProviderEnabled(id));
-              toggle.setDisabled(false);
-            }
-          }));
+          openButton.buttonEl.hidden = !enabled;
+        });
+
       if (id.startsWith("custom-")) {
         row.addButton((button) => button.setButtonText("Remove").onClick(async () => {
           button.setDisabled(true);
@@ -121,7 +113,58 @@ class ProviderSettings extends PluginSettingTab {
           }
         }));
       }
+
+      row.addToggle((toggle) => toggle
+        .setTooltip("Enable " + provider.name)
+        .setValue(enabled)
+        .onChange(async (value) => {
+          toggle.setDisabled(true);
+          openButton.buttonEl.hidden = !value;
+          openButton.setDisabled(true);
+          try {
+            await this.plugin.setProviderEnabled(id, value);
+          } catch (error) {
+            toggle.setValue(this.plugin.isProviderEnabled(id));
+            new Notice(error.message);
+          } finally {
+            openButton.buttonEl.hidden = !this.plugin.isProviderEnabled(id);
+            openButton.setDisabled(false);
+            toggle.setDisabled(false);
+          }
+        }));
     }
+  }
+
+  addProviderDraft(setting, cancel) {
+    setting.setClass("ai-sidebar-provider-draft");
+    const form = setting.controlEl.createEl("form");
+    const name = form.createEl("input", {
+      attr: { type: "text", "aria-label": "Provider name", placeholder: "Provider name", required: "" },
+    });
+    const url = form.createEl("input", {
+      attr: { type: "url", "aria-label": "Website URL", placeholder: "https://example.com/", required: "" },
+    });
+    const add = form.createEl("button", { cls: "mod-cta", text: "Add", attr: { type: "submit" } });
+    const cancelButton = form.createEl("button", { text: "Cancel", attr: { type: "button" } });
+    const error = form.createDiv({ cls: "ai-sidebar-provider-error", attr: { role: "alert" } });
+    cancelButton.addEventListener("click", cancel);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (add.disabled) return;
+
+      add.disabled = cancelButton.disabled = true;
+      error.empty();
+      try {
+        await this.plugin.addProvider(name.value, url.value);
+        this.display();
+        this.containerEl.querySelector(".ai-sidebar-provider-setting:last-child button")?.focus();
+      } catch (failure) {
+        error.setText(failure.message);
+        add.disabled = cancelButton.disabled = false;
+      }
+    });
+
+    return { row: setting.settingEl, input: name };
   }
 }
 
