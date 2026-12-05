@@ -10,3 +10,10 @@
 .workspace-tab-header-inner-icon svg.svg-icon:has(> .ai-sidebar-favicon) {
   --icon-size: calc(var(--icon-m) * 1.125);
 }
+
+/* The provider artwork has extra space around its mark inside the favicon. */
+body:not(.ai-sidebar-colored-icons) .ai-sidebar-favicon[filter$="-mark)"] {
+  transform-box: view-box;
+  transform-origin: center;
+  transform: scale(1.12);
+}

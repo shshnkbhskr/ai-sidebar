@@ -329,7 +329,7 @@ module.exports = class AISidebarPlugin extends Plugin {
       // Use the mark's luminance as the mask so the backing does not fill in.
       const markFilterId = filterId + "-mark";
       const markMask = '<feColorMatrix in="SourceGraphic" type="luminanceToAlpha"/>' +
-        '<feComposite in2="SourceAlpha" operator="in" result="logo"/>';
+        '<feComposite in2="SourceAlpha" operator="in"/><feMorphology operator="dilate" radius="1.25" result="logo"/>';
       const filter = '<defs>' + tintFilter(filterId) + tintFilter(markFilterId, markMask) + '</defs>';
       const markup = filter + ["light", "dark"].map((mode) => {
         const icon = icons[mode] ?? icons.default ?? icons[mode === "dark" ? "light" : "dark"];
