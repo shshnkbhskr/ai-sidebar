@@ -1,0 +1,12 @@
+.ai-sidebar-favicon {
+  filter: grayscale(1);
+}
+
+.ai-sidebar-colored-icons .ai-sidebar-favicon {
+  filter: none;
+}
+
+.theme-light .ai-sidebar-favicon-dark,
+.theme-dark .ai-sidebar-favicon-light {
+  display: none;
+}

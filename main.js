@@ -1,4 +1,4 @@
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, addIcon } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, addIcon, removeIcon } = require("obsidian");
 
 // For built-in providers, `code` is the physical key used to dismiss
 // the pane while focus is INSIDE the web page. Set the same combo (Alt + key)
@@ -28,6 +28,24 @@ class ProviderSettings extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+    new Setting(containerEl)
+      .setName("Favicon color")
+      .setDesc("Follow native tab icons or choose a color style.")
+      .addDropdown((dropdown) => dropdown
+        .addOption("auto", "Follow theme")
+        .addOption("neutral", "Neutral")
+        .addOption("color", "Full color")
+        .setValue(this.plugin.iconStyle)
+        .onChange(async (style) => {
+          this.plugin.iconStyle = style;
+          this.plugin.refreshIconStyle();
+          try {
+            await this.plugin.saveSettings();
+          } catch (error) {
+            new Notice(error.message);
+          }
+        }));
+
     let name = "";
     let url = "";
 
@@ -76,7 +94,7 @@ class AIView extends ItemView {
 
   getViewType() { return viewType(this.id); }
   getDisplayText() { return this.service.name; }
-  getIcon() { return this.plugin.favicons.has(this.id) ? viewType(this.id) : DEFAULT_ICON; }
+  getIcon() { return this.plugin.favicons.get(this.id)?.iconName ?? DEFAULT_ICON; }
 
   async onOpen() {
     const el = this.contentEl;
@@ -96,16 +114,22 @@ class AIView extends ItemView {
     this.webview = wv;
 
     const providerHost = httpsUrl(this.service.url).hostname.replace(/^www\./, "");
-    const loadFavicons = (favicons) => {
-      const pageHost = httpsUrl(wv.getURL())?.hostname.replace(/^www\./, "");
-      if (pageHost !== providerHost) return;
+    const isProviderPage = () =>
+      httpsUrl(wv.getURL())?.hostname.replace(/^www\./, "") === providerHost;
+    wv.addEventListener("page-favicon-updated", ({ favicons }) => {
+      if (!isProviderPage()) return;
       for (const favicon of favicons) this.plugin.loadFavicon(this.id, favicon);
-    };
-    wv.addEventListener("page-favicon-updated", ({ favicons }) => loadFavicons(favicons));
+    });
     wv.addEventListener("dom-ready", () => {
       void wv.executeJavaScript(
-        'Array.from(document.querySelectorAll("link[rel~=icon]"), (link) => link.href)'
-      ).then(loadFavicons).catch(() => {});
+        'Array.from(document.querySelectorAll("link[rel~=icon]"), (link) => ({href: link.href, media: link.media}))'
+      ).then((icons) => {
+        if (!isProviderPage()) return;
+        for (const { href, media } of icons) {
+          const mode = media.match(/prefers-color-scheme:\s*(dark|light)/i)?.[1].toLowerCase();
+          this.plugin.loadFavicon(this.id, href, mode ?? "default", mode ? 2 : 1);
+        }
+      }).catch(() => {});
     });
 
     if (!this.service.code) return;
@@ -136,6 +160,7 @@ module.exports = class AISidebarPlugin extends Plugin {
 
     this.providers = new Map(Object.entries(SERVICES));
     this.favicons = new Map();
+    this.iconStyle = ["neutral", "color"].includes(data?.iconStyle) ? data.iconStyle : "auto";
     for (const { id, name, url } of data?.providers ?? []) {
       if (/^custom-[\da-f-]+$/.test(id) && typeof name === "string" && httpsUrl(url)) {
         this.providers.set(id, { name, url });
@@ -144,10 +169,12 @@ module.exports = class AISidebarPlugin extends Plugin {
     for (const [id, provider] of this.providers) this.registerProvider(id, provider);
     this.addSettingTab(new ProviderSettings(this.app, this));
     const { workspace } = this.app;
+    this.registerEvent(workspace.on("css-change", () => this.refreshIconStyle()));
     workspace.onLayoutReady(() => {
       const rememberSidebarSides = () => this.rememberSidebarSides();
       this.registerEvent(workspace.on("layout-change", rememberSidebarSides));
       rememberSidebarSides();
+      this.refreshIconStyle();
     });
   }
 
@@ -159,7 +186,7 @@ module.exports = class AISidebarPlugin extends Plugin {
       name: "Toggle " + provider.name + " sidebar",
       callback: () => this.toggle(id),
     });
-    if (provider.favicon) this.loadFavicon(id, provider.favicon);
+    if (provider.favicon) this.loadFavicon(id, provider.favicon, "default", 2);
   }
 
   async addProvider(name, address) {
@@ -199,12 +226,15 @@ module.exports = class AISidebarPlugin extends Plugin {
 
     this.removeCommand("toggle-" + id);
     this.app.workspace.detachLeavesOfType(viewType(id));
+    const iconName = this.favicons.get(id)?.iconName;
+    if (iconName) removeIcon(iconName);
     this.favicons.delete(id);
   }
 
   saveSettings() {
     const write = this.pendingSave.catch(() => {}).then(() => this.saveData({
       sidebarSides: { ...this.sidebarSides },
+      iconStyle: this.iconStyle,
       providers: [...this.providers]
         .filter(([id]) => id.startsWith("custom-"))
         .map(([id, { name, url }]) => ({ id, name, url })),
@@ -213,22 +243,67 @@ module.exports = class AISidebarPlugin extends Plugin {
     return write;
   }
 
-  loadFavicon(id, address) {
+
+  refreshIconStyle() {
+    const icons = document.querySelectorAll(
+      '.workspace-tab-header:not(.is-active) .workspace-tab-header-inner-icon svg:not([class*="ai-sidebar-"])'
+    );
+    const colors = new Set();
+    let hasColor = false;
+    for (const icon of icons) {
+      for (const shape of icon.querySelectorAll("path, circle, rect, line, polyline, polygon, ellipse")) {
+        const { stroke, fill } = getComputedStyle(shape);
+        for (const color of [stroke, fill]) {
+          const channels = color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/)?.slice(1).map(Number);
+          if (!channels) continue;
+          colors.add(channels.join(","));
+          if (Math.max(...channels) - Math.min(...channels) > 20) hasColor = true;
+        }
+      }
+    }
+    const colored = this.iconStyle === "color" ||
+      (this.iconStyle === "auto" && hasColor && colors.size > 1);
+    document.body.classList.toggle("ai-sidebar-colored-icons", colored);
+  }
+
+  loadFavicon(id, address, variant = "default", priority = 0) {
     const url = httpsUrl(address);
-    if (!url || !this.providers.has(id) || this.favicons.has(id)) return;
+    if (!url || !this.providers.has(id)) return;
+
+    let icons = this.favicons.get(id);
+    if ((icons?.[variant]?.priority ?? -1) >= priority) return;
 
     const image = new Image();
     image.referrerPolicy = "no-referrer";
     image.onload = () => {
-      if (!this.providers.has(id) || this.favicons.has(id)) return;
-      // Obsidian uses a 24x24 viewBox. Render the favicon as an image so
-      // SVGs from provider sites are never inserted as executable markup.
-      const href = url.href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-      addIcon(viewType(id), '<image width="24" height="24" href="' + href + '"/>');
-      this.favicons.set(id, url.href);
+      if (!this.providers.has(id)) return;
+      icons = this.favicons.get(id) ?? {};
+      if ((icons[variant]?.priority ?? -1) >= priority) return;
+      icons[variant] = { url: url.href, priority };
+      this.favicons.set(id, icons);
+
+      // Obsidian wraps addIcon markup in a 100×100 viewBox and sizes the
+      // outer SVG using the theme's native icon dimensions.
+      const markup = ["light", "dark"].map((mode) => {
+        const icon = icons[mode] ?? icons.default ?? icons[mode === "dark" ? "light" : "dark"];
+        const href = icon.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+        return '<image class="ai-sidebar-favicon ai-sidebar-favicon-' + mode +
+          '" x="8" y="8" width="84" height="84" href="' + href + '"/>';
+      }).join("");
+      // Obsidian skips re-rendering when the icon name has not changed.
+      const previousIcon = icons.iconName;
+      icons.iconName = viewType(id) + "-" + crypto.randomUUID();
+      addIcon(icons.iconName, markup);
       for (const leaf of this.app.workspace.getLeavesOfType(viewType(id))) leaf.updateHeader();
+      if (previousIcon) removeIcon(previousIcon);
     };
     image.src = url.href;
+  }
+
+  onunload() {
+    document.body.classList.remove("ai-sidebar-colored-icons");
+    for (const { iconName } of this.favicons.values()) removeIcon(iconName);
+    this.providers.clear();
   }
 
   sidebarSide(leaf) {
