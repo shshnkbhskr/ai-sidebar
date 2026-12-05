@@ -12,5 +12,5 @@
 }
 
 .workspace-tab-header-inner-icon svg.svg-icon:has(> .ai-sidebar-favicon) {
-  --icon-size: calc(var(--icon-m) * 1.25);
+  --icon-size: calc(var(--icon-m) * 1.125);
 }
