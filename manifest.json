@@ -1,9 +1,9 @@
 {
   "id": "ai-sidebar",
   "name": "AI Sidebar",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "minAppVersion": "1.8.3",
-  "description": "Toggle Claude or ChatGPT in an Obsidian sidebar with a hotkey.",
+  "description": "Open Claude, ChatGPT, and custom AI websites in an Obsidian sidebar.",
   "author": "Shashaank Bhaskar",
   "isDesktopOnly": true
 }
