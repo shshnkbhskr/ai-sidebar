@@ -9,6 +9,7 @@ const viewType = (id) => `ai-sidebar-${id}`;
 
 
 const DEFAULT_ICON = "message-square";
+const PERPLEXITY_FAVICON = "https://www.perplexity.ai/favicon.svg";
 const DEFAULT_SIDEBAR_WIDTH = 320;
 
 function httpsUrl(value) {
@@ -42,6 +43,10 @@ class ProviderSettings extends PluginSettingTab {
           }
         }));
 
+    new Setting(containerEl)
+      .setName("Open a provider")
+      .setDesc("Select Open below or use its Toggle sidebar command from the command palette.");
+
     let name = "";
     let url = "";
 
@@ -56,6 +61,7 @@ class ProviderSettings extends PluginSettingTab {
         try {
           await this.plugin.addProvider(name, url);
           this.display();
+          new Notice("Provider added. Select Open to show its sidebar.");
         } catch (error) {
           new Notice(error.message);
           button.setDisabled(false);
@@ -63,7 +69,13 @@ class ProviderSettings extends PluginSettingTab {
       }));
 
     for (const [id, provider] of this.plugin.providers) {
-      const row = new Setting(containerEl).setName(provider.name).setDesc(provider.url);
+      const row = new Setting(containerEl)
+        .setName(provider.name)
+        .setDesc("Command: AI Sidebar: Toggle " + provider.name + " sidebar")
+        .addButton((button) => button.setButtonText("Open").onClick(() => {
+          this.app.setting.close();
+          void this.plugin.toggle(id, true);
+        }));
       if (id.startsWith("custom-")) {
         row.addButton((button) => button.setButtonText("Remove").onClick(async () => {
           button.setDisabled(true);
@@ -205,6 +217,9 @@ module.exports = class AISidebarPlugin extends Plugin {
       callback: () => this.toggle(id),
     });
     if (provider.favicon) this.loadFavicon(id, provider.favicon, "default", 2);
+    if (httpsUrl(provider.url)?.hostname.replace(/^www\./, "") === "perplexity.ai") {
+      this.loadFavicon(id, PERPLEXITY_FAVICON, "default", 3);
+    }
   }
 
   async addProvider(name, address) {
@@ -306,15 +321,22 @@ module.exports = class AISidebarPlugin extends Plugin {
       const previousIcon = icons.iconName;
       icons.iconName = viewType(id) + "-" + crypto.randomUUID();
       const filterId = icons.iconName + "-tint";
-      const filter = '<defs><filter id="' + filterId + '" x="0" y="0" width="100%" height="100%">' +
-        '<feFlood flood-color="currentColor"/><feComposite in2="SourceAlpha" operator="in"/>' +
-        '</filter></defs>';
+      const tintFilter = (id, mask = "") =>
+        '<filter id="' + id + '" x="0" y="0" width="100%" height="100%">' + mask +
+        '<feFlood flood-color="currentColor"/><feComposite in2="' +
+        (mask ? "logo" : "SourceAlpha") + '" operator="in"/></filter>';
+      // Perplexity's official SVG has a light mark on a dark backing.
+      // Use the mark's luminance as the mask so the backing does not fill in.
+      const markFilterId = filterId + "-mark";
+      const markMask = '<feColorMatrix in="SourceGraphic" type="luminanceToAlpha"/>' +
+        '<feComposite in2="SourceAlpha" operator="in" result="logo"/>';
+      const filter = '<defs>' + tintFilter(filterId) + tintFilter(markFilterId, markMask) + '</defs>';
       const markup = filter + ["light", "dark"].map((mode) => {
         const icon = icons[mode] ?? icons.default ?? icons[mode === "dark" ? "light" : "dark"];
         const href = icon.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
         return '<image class="ai-sidebar-favicon ai-sidebar-favicon-' + mode +
           '" x="0" y="0" width="100" height="100" href="' + href +
-          '" filter="url(#' + filterId + ')"/>';
+          '" filter="url(#' + (icon.url === PERPLEXITY_FAVICON ? markFilterId : filterId) + ')"/>';
       }).join("");
       addIcon(icons.iconName, markup);
       for (const leaf of this.app.workspace.getLeavesOfType(viewType(id))) leaf.updateHeader();
@@ -371,15 +393,15 @@ module.exports = class AISidebarPlugin extends Plugin {
     });
   }
 
-  toggle(id) {
+  toggle(id, openOnly = false) {
     // A second press can arrive while Obsidian is still creating the leaf.
     // Apply toggles in order so it closes the first leaf instead of opening another.
-    this.pendingToggle = this.pendingToggle.then(() => this.togglePanel(id))
+    this.pendingToggle = this.pendingToggle.then(() => this.togglePanel(id, openOnly))
       .catch((error) => console.error("AI Sidebar could not toggle the panel", error));
     return this.pendingToggle;
   }
 
-  async togglePanel(id) {
+  async togglePanel(id, openOnly) {
     if (!this.providers.has(id)) return;
     const { workspace } = this.app;
     const type = viewType(id);
@@ -388,6 +410,7 @@ module.exports = class AISidebarPlugin extends Plugin {
     const sidebar = side && (side === "left" ? workspace.leftSplit : workspace.rightSplit);
 
     if (leaf && sidebar && !sidebar.collapsed && leaf.view.containerEl.isShown()) {
+      if (openOnly) return;
       if (leaf.view.webview === leaf.view.containerEl.ownerDocument.activeElement) {
         leaf.view.webview.blur();
       }
@@ -401,7 +424,8 @@ module.exports = class AISidebarPlugin extends Plugin {
       workspace.requestSaveLayout();
     }
 
-    if (!leaf) {
+    const isNewPanel = !leaf;
+    if (isNewPanel) {
       leaf = side === "right" ? workspace.getRightLeaf(false) : workspace.getLeftLeaf(false);
       if (!leaf) return;
       await leaf.setViewState({ type });
@@ -409,5 +433,8 @@ module.exports = class AISidebarPlugin extends Plugin {
 
     await workspace.revealLeaf(leaf);
     this.rememberSidebarSides();
+    if (isNewPanel && id.startsWith("custom-")) {
+      new Notice(this.providers.get(id).name + " opened in the " + side + " sidebar. Click inside the panel to use it.");
+    }
   }
 };
