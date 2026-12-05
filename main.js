@@ -1,4 +1,4 @@
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, addIcon, removeIcon, Platform } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, SettingGroup, Notice, addIcon, removeIcon, Platform } = require("obsidian");
 
 const SERVICES = {
   claude:  { name: "Claude",  url: "https://claude.ai/new",  favicon: "https://claude.ai/favicon.ico" },
@@ -25,7 +25,24 @@ class ProviderSettings extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new Setting(containerEl)
+    const section = (heading) => {
+      if (SettingGroup) {
+        const group = new SettingGroup(containerEl).setHeading(heading);
+        return () => {
+          let row;
+          group.addSetting((setting) => { row = setting; });
+          return row;
+        };
+      }
+
+      new Setting(containerEl).setName(heading).setHeading();
+      return () => new Setting(containerEl);
+    };
+    const appearanceRow = section("Appearance");
+    const providerRow = section("Providers");
+    const addProviderRow = section("Add provider");
+
+    appearanceRow()
       .setName("Favicon color")
       .setDesc("Follow native tab icons or choose a color style.")
       .addDropdown((dropdown) => dropdown
@@ -43,17 +60,13 @@ class ProviderSettings extends PluginSettingTab {
           }
         }));
 
-    new Setting(containerEl)
-      .setName("Open a provider")
-      .setDesc("Select Open below or use its Toggle sidebar command from the command palette.");
-
     let name = "";
     let url = "";
 
-    new Setting(containerEl)
+    addProviderRow()
       .setName("Provider name")
       .addText((input) => input.setPlaceholder("Perplexity").onChange((value) => { name = value; }));
-    new Setting(containerEl)
+    addProviderRow()
       .setName("Website URL")
       .addText((input) => input.setPlaceholder("https://www.perplexity.ai/").onChange((value) => { url = value; }))
       .addButton((button) => button.setButtonText("Add provider").setCta().onClick(async () => {
@@ -69,7 +82,7 @@ class ProviderSettings extends PluginSettingTab {
       }));
 
     for (const [id, provider] of this.plugin.providers) {
-      const row = new Setting(containerEl)
+      const row = providerRow()
         .setName(provider.name)
         .setDesc("Command: AI Sidebar: Toggle " + provider.name + " sidebar")
         .addButton((button) => button.setButtonText("Open").onClick(() => {
