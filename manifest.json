@@ -1,0 +1,9 @@
+{
+  "id": "ai-sidebar",
+  "name": "AI Sidebar",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.3",
+  "description": "Toggle Claude or ChatGPT in the right sidebar with a hotkey.",
+  "author": "Shashaank Bhaskar",
+  "isDesktopOnly": true
+}
