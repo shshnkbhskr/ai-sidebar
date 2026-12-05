@@ -1,7 +1,7 @@
 {
   "id": "ai-sidebar",
   "name": "AI Sidebar",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "minAppVersion": "1.8.3",
   "description": "Open Claude, ChatGPT, and custom AI websites in an Obsidian sidebar.",
   "author": "Shashaank Bhaskar",

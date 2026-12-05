@@ -302,15 +302,20 @@ module.exports = class AISidebarPlugin extends Plugin {
 
       // Obsidian wraps addIcon markup in a 100×100 viewBox and normally sizes the
       // outer SVG using the theme's native icon dimensions.
-      const markup = ["light", "dark"].map((mode) => {
-        const icon = icons[mode] ?? icons.default ?? icons[mode === "dark" ? "light" : "dark"];
-        const href = icon.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-        return '<image class="ai-sidebar-favicon ai-sidebar-favicon-' + mode +
-          '" x="0" y="0" width="100" height="100" href="' + href + '"/>';
-      }).join("");
       // Obsidian skips re-rendering when the icon name has not changed.
       const previousIcon = icons.iconName;
       icons.iconName = viewType(id) + "-" + crypto.randomUUID();
+      const filterId = icons.iconName + "-tint";
+      const filter = '<defs><filter id="' + filterId + '" x="0" y="0" width="100%" height="100%">' +
+        '<feFlood flood-color="currentColor"/><feComposite in2="SourceAlpha" operator="in"/>' +
+        '</filter></defs>';
+      const markup = filter + ["light", "dark"].map((mode) => {
+        const icon = icons[mode] ?? icons.default ?? icons[mode === "dark" ? "light" : "dark"];
+        const href = icon.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+        return '<image class="ai-sidebar-favicon ai-sidebar-favicon-' + mode +
+          '" x="0" y="0" width="100" height="100" href="' + href +
+          '" filter="url(#' + filterId + ')"/>';
+      }).join("");
       addIcon(icons.iconName, markup);
       for (const leaf of this.app.workspace.getLeavesOfType(viewType(id))) leaf.updateHeader();
       if (previousIcon) removeIcon(previousIcon);
